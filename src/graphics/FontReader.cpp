@@ -1,6 +1,8 @@
 #include "FontReader.h"
 #include "bzip2/bz2wrap.h"
 #include "font_bz2.h"
+#include "font_johab.h"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdint>
@@ -85,6 +87,45 @@ static bool InitFontData()
 	return true;
 }
 
+// Synthesize a Hangul syllable (U+AC00..U+D7A3) or a built-in standalone
+// compatibility consonant (U+3131..U+314E) into the same glyph layout we
+// decompressed from font.bz2: a width byte followed by width * 3 bytes of
+// row-major 2bpp pixels (12 rows, 4 pixels per byte, LSB first).  The 10x10
+// johab mask sits at rows 1..10 of the 12px cell and columns 0..9 of the
+// 11px advance (1px top/bottom margin, 1px right gap).  Returns nullptr when
+// the character is not covered and must come from font.bz2 as before.
+static unsigned char const *LookupJohab(String::value_type ch)
+{
+	uint16_t rows[johab::GlyphHeight];
+	bool covered;
+	if (ch >= 0xAC00 && ch <= 0xD7A3)
+		covered = johab::ComposeSyllable(ch, rows);
+	else if (ch >= 0x3131 && ch <= 0x314E)
+		covered = johab::ComposeJamo(ch, rows);
+	else
+		return nullptr;
+	if (!covered)
+		return nullptr;
+
+	// A small ring so several FontReaders can be alive at the same time.
+	thread_local unsigned char ring[4][1 + johab::Advance * 3];
+	thread_local unsigned ringIndex = 0;
+	unsigned char *buffer = ring[ringIndex++ % 4];
+	buffer[0] = johab::Advance;
+	std::fill(buffer + 1, buffer + 1 + johab::Advance * 3, 0);
+	for (int y = 0; y < johab::GlyphHeight; y++)
+	{
+		for (int x = 0; x < johab::GlyphWidth; x++)
+		{
+			if (!((rows[y] >> x) & 1))
+				continue;
+			int pixel = (y + 1) * johab::Advance + x;
+			buffer[1 + pixel / 4] |= static_cast<unsigned char>(3U << ((pixel % 4) * 2));
+		}
+	}
+	return buffer;
+}
+
 unsigned char const *FontReader::lookupChar(String::value_type ch)
 {
 	if (!font_data)
@@ -94,6 +135,8 @@ unsigned char const *FontReader::lookupChar(String::value_type ch)
 			throw std::runtime_error("font data corrupt");
 		}
 	}
+	if (auto johabGlyph = LookupJohab(ch))
+		return johabGlyph;
 	size_t offset = 0;
 	for(int i = 0; font_ranges[i][1]; i++)
 		if(font_ranges[i][0] > ch)
