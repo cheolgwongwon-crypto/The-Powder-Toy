@@ -36,7 +36,7 @@ namespace johab
 
 inline constexpr int GlyphWidth = 10;
 inline constexpr int GlyphHeight = 10;
-inline constexpr int Advance = 11; // 10 px glyph + 1 px right gap
+inline constexpr int Advance = 10; // 10 px glyph, columns 0..9 (matches original Mallangche advance 10)
 
 static const uint16_t kr_cho[6][19][10] = {
     { /* style 0: V no-jong (10 rows) */
